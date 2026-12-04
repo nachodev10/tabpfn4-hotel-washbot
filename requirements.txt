@@ -1,0 +1,8 @@
+tabpfn-client==0.11.2
+lightgbm>=4.0
+scikit-learn
+scipy
+pandas>=2.0
+tabulate
+matplotlib
+numpy

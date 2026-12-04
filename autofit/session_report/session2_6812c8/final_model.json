@@ -1,0 +1,1 @@
+{"best": "013_drop_redundant_dates", "weights": {"013_drop_redundant_dates": 1.0, "010_agent_company_cat": 1.0, "001_baseline": 1.0, "015_temp_0p9": 1.0, "006_date_index": 1.0}, "score": 0.35776311595625565, "postprocess": null, "controls": {"pin": [], "exclude": [], "single": false}}

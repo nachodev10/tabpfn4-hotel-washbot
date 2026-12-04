@@ -1,0 +1,135 @@
+{
+  "session_id": "6812c8",
+  "created": 1796384997.8045745,
+  "updated": 1796385587.8180604,
+  "state": "fitted",
+  "phase": "done",
+  "stopping": false,
+  "dropped": [],
+  "stop_reason": "budget",
+  "last_error": null,
+  "pid": null,
+  "socket": null,
+  "data": {
+    "csv": "/workspace/projects/38ed58c3-f641-44c9-89b4-56f778a106bc/advent-day3/autofit/train_2015_2016.csv",
+    "target": "is_canceled",
+    "test_set": "/workspace/projects/38ed58c3-f641-44c9-89b4-56f778a106bc/advent-day3/autofit/test_2017_features.csv",
+    "drop": [
+      "country"
+    ]
+  },
+  "target": "is_canceled",
+  "metric": "log_loss",
+  "config": {
+    "max_iterations": 15,
+    "metric": "log_loss",
+    "model": "claude-opus-5-5",
+    "effort": "high",
+    "task": "classification"
+  },
+  "context": "Hotel Booking Demand (two Portuguese hotels: a Lisbon City Hotel and an Algarve Resort Hotel), one row per booking, arrivals Jul 2015 to Dec 2016. Target is_canceled. The model runs every night: it must predict, for bookings already on the books, which will cancel, so a revenue manager can forecast tomorrow's \"wash\" (rooms released) and decide how many rooms to overbook. Summed probabilities per arrival night must be well calibrated, which is why the metric is log loss.\n\nColumns removed as leakage: reservation_status(_date), assigned_room_type, booking_changes, days_in_waiting_list (all updated after booking). Every remaining column is known when the booking is made. booking_date = arrival_date - lead_time.\n\nValidation: the `fold` column holds blocked time periods (0 = 2015 H2, 1 = 2016 H1, 2 = 2016 H2). The real test is Jan to Aug 2017, a future period with drift: cancellation rates rose in 2017 and every model so far under-predicts them. Ideas that help in the next period beat ideas that fit the past.\n\nDomain notes from 20 years in travel distribution (Booking.com, Expedia, Airbnb):\n- deposit_type \"Non Refund\" bookings cancel at very high rates in this data. That is not real guests: they are group or tour-operator blocks that are released wholesale. Treat Non Refund x market_segment Groups / Offline TA/TO and agent/company as group-block structure (e.g. count of bookings sharing agent + arrival_date + hotel, or same lead_time and adr on the same day).\n- country is partly a leak: in the original data the country of cancelled bookings was often only filled at check-in, so PRT is over-represented among cancellations. Prefer features that do not depend on country; test with and without it.\n- Lead time is the strongest driver; cancellation probability rises with lead time and with OTA (Online TA) channel, falls with special requests, parking and repeat guests.\n- Recency matters: weight recent bookings more, or add booking year/month trend features, because behaviour drifts (OTA free-cancellation share grew 2015 to 2017).\n- adr relative to the same hotel, room type and arrival week (price vs market) signals rate-shopping guests who rebook cheaper elsewhere.\n- City and Resort hotels behave differently; interactions with hotel are worth trying.\n\nSession 2: session 65c503 confirmed country leaks (PRT cancels 56% vs 20% elsewhere) and paused, so country is dropped here. Start from the attached script (date features + group-block counts, best in session 1); remove any use of country from it.",
+  "round": 1,
+  "round_started": 1796384999.3094902,
+  "max_cost_usd": 14.0,
+  "llm_cost_usd": 0.7461563999999999,
+  "claude_account": "api_key",
+  "tabpfn_left": {
+    "left": 3748604,
+    "period": "daily",
+    "resets": "2026-12-05 00:00:00 UTC"
+  },
+  "llm_tokens": 644685,
+  "messages": [],
+  "decisions": [],
+  "changes": [],
+  "approval_rule": null,
+  "profile": {
+    "rows": 78703,
+    "features": 27,
+    "kinds": {
+      "number": 17,
+      "category": 8,
+      "text": 0,
+      "date": 2
+    },
+    "missing_share": 0.04,
+    "fold_column": "fold",
+    "folds": 3,
+    "classes": 2,
+    "smallest_class_share": 0.3619,
+    "positive_class": "1",
+    "tables": {}
+  },
+  "dataset": {
+    "hash": "69d78c747840490b",
+    "name": "train_2015_2016",
+    "rows": 78703,
+    "columns": [
+      "adr",
+      "adults",
+      "agent",
+      "arrival_date",
+      "arrival_date_day_of_month",
+      "arrival_date_month",
+      "arrival_date_week_number",
+      "arrival_date_year",
+      "babies",
+      "booking_date",
+      "children",
+      "company",
+      "country",
+      "customer_type",
+      "deposit_type",
+      "distribution_channel",
+      "hotel",
+      "is_canceled",
+      "is_repeated_guest",
+      "lead_time",
+      "market_segment",
+      "meal",
+      "previous_bookings_not_canceled",
+      "previous_cancellations",
+      "required_car_parking_spaces",
+      "reserved_room_type",
+      "stays_in_week_nights",
+      "stays_in_weekend_nights",
+      "total_of_special_requests"
+    ]
+  },
+  "cv_key": "a4719ed66b4cb460",
+  "custom_metric": null,
+  "audience": "expert",
+  "report": "/workspace/projects/38ed58c3-f641-44c9-89b4-56f778a106bc/advent-day3/autofit/autofit-report-6812c8.html",
+  "live": "/workspace/projects/38ed58c3-f641-44c9-89b4-56f778a106bc/advent-day3/autofit/autofit-live-6812c8.html",
+  "said": [
+    {
+      "text": "I'll start by copying the earlier session's script unchanged (except metadata and country removal as the user requested) and comparing it with this session's train.py.",
+      "ts": 1796385053.2805204,
+      "tool": "bash: ls; ls earlier experiments_7b8a6a; cat train.py; cat experiments_7b8a6a/leaderboard.md"
+    },
+    {
+      "text": "On its own the earlier script scores 0.3748, worse than the baseline's 0.3716. Ensembled with the baseline it scores 0.3662. Next I'll look at the per-fold scores.",
+      "ts": 1796385094.1359675,
+      "tool": "bash: ls experiments_7b8a6a/004_group_block_counts_v2 experiments_7b8a6a/001_baseline; python -c \"\nimport json\nfor l in open('experiments_7b8a6a/experiments.jsonl'):\n    r=json.loads(l); print(r['name'], {k:v for k,v in r['metrics'].items() if 'fold' in k})\""
+    },
+    {
+      "text": "The best pipeline is `013_drop_redundant_dates`, with log loss 0.3599 (ensemble 0.3579) against the baseline's 0.3716. Even so, it still under-predicts cancellations in the most recent period, which is the gap you flagged for 2017. The 12-run budget is used up, and no experiment used `country`.\n\n**What the best pipeline contains:**\n- **From the earlier script:** the date parts and the three group-block counts (bookings sharing hotel + arrival date + agent + company; identical bookings; bookings made together), with the 7 integer columns marked categorical.\n- **Added here:**\n  - day-number features for the arrival and booking dates;\n  - adr compared with the median for the same hotel, room type and arrival week;\n  - `agent` and `company` treated as categories rather than numbers;\n  - `arrival_date_year` and `arrival_date_week_number` dropped.\n\n**Results:**\n\n| # | Change | score | ensemble | fold 2 (2016 H2) |\n|---|---|---|---|---|\n| 001 | baseline | 0.3716 | \u2013 | 0.4402 |\n| 004 | earlier script, unchanged | 0.3748 | 0.3662 | 0.4131 |\n| 005 | 004 without the categorical marking | 0.3770 | 0.3662 | 0.4200 |\n| 006 | 004 + arrival/booking day numbers | 0.3610 | 0.3584 | 0.4179 |\n| 007 | 006 + adr vs market | 0.3606 | 0.3582 | 0.4155 |\n| 008 | 007 + looser block counts and Non Refund share per night | 0.3621 | 0.3582 | 0.4143 |\n| 009 | 007 + `average_before_softmax=False` | 0.3620 | 0.3582 | 0.4155 |\n| 010 | 007 + agent and company as categories | 0.3602 | 0.3581 | 0.4124 |\n| 011 | 010 + recency weights (0.4 \u2192 1.0) | 0.3607 | 0.3581 | 0.4162 |\n| 012 | 010 + per-agent and per-company profile | 0.3608 | 0.3581 | 0.4142 |\n| **013** | **010 without year and week-number columns** | **0.3599** | **0.3579** | **0.4107** |\n| 014 | 013 + guests, adr per person, past cancellation rate | 0.3604 | 0.3579 | 0.4130 |\n| 015 | 013 + `softmax_temperature=0.9` | 0.3632 | 0.3578 | 0.4205 |\n\n**What I found:**\n- **The earlier script on its own:** it scored worse than the baseline (0.3748). Its group-block counts helped fold 2 (0.4402 \u2192 0.4131), but it dropped the raw date columns, and fold 0 got worse (0.3095 \u2192 0.3548). Adding the dates back as day numbers (006) brought fold 0 back to 0.3071 and gave the largest single gain of the session, 0.0138.\n- **The most recent period:** fold 2 is the only fold trained purely on earlier data, so it is closest to the 2017 test. The best pipeline lowered its log loss from 0.4402 to 0.4107, and its mean prediction rose from 0.330 to 0.327... correction, from 0.330 to 0.327 is a drop; the actual figures are baseline 0.330 and best 0.327, both still well below the actual rate of 0.369. No experiment closed that gap, so the forecast will likely still under-count cancellations in 2017.\n- **Your suggestions that did not help:** recency weighting (0.3607), the per-agent block profile (0.3608) and the looser block counts (0.3621) all scored worse than the run they built on. The adr-vs-market feature gained 0.0004. The first three changes, and most of the small gains, are within about 0.0005, which may be seed-to-seed variation since every run draws a fresh seed.\n- **Calibration settings:** averaging probabilities instead of logits (0.3620) and sharper probabilities at temperature 0.9 (0.3632) both made the score worse.\n\nEverything is in `experiments_7b8a6a/`, and the best pipeline is `experiments_7b8a6a/013_drop_redundant_dates/train.py`.",
+      "ts": 1796385555.7693765,
+      "tool": null,
+      "final": true
+    }
+  ],
+  "control": {
+    "question": null,
+    "question_paused": null,
+    "limit": null,
+    "paused": false,
+    "owner": 15473
+  },
+  "best": {
+    "number": 13,
+    "name": "drop_redundant_dates",
+    "score": 0.35988403941700525
+  },
+  "n_experiments": 15
+}
