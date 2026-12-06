@@ -1,17 +1,23 @@
 """Fit one model on 2015-16 arrivals, predict cancellation probability for 2017 arrivals.
-Usage: python src/run_model.py --model {logreg|lgbm|v3.5|v4} [--drop country]
+Usage: python src/run_model.py --model {logreg|lgbm|v3.5|v4} [--drop country] [--extra eng] [--drop-calendar]
 Appends to results/runs.csv and saves results/pred_<name>.npy"""
 import argparse, os, time, json, platform, numpy as np, pandas as pd
 from sklearn.metrics import roc_auc_score, log_loss, brier_score_loss
 from prepare import load, FEATURES, CAT
+from features import add_features, ENGINEERED, CALENDAR
 os.makedirs("results", exist_ok=True)
 
 ap = argparse.ArgumentParser(); ap.add_argument("--model", required=True); ap.add_argument("--drop", default=""); ap.add_argument("--numeric-cats", default="", help="categoricals passed as plain numbers to TabPFN")
+ap.add_argument("--extra", default="", help="eng = add features.ENGINEERED (trend + group-block features)")
+ap.add_argument("--drop-calendar", action="store_true", help="drop arrival week/month/day-of-month (seasonality that drifts between years)")
 a = ap.parse_args()
-feats = [f for f in FEATURES if f not in a.drop.split(",")]
+drop = a.drop.split(",") + (CALENDAR if a.drop_calendar else [])
+feats = [f for f in FEATURES if f not in drop] + (ENGINEERED if a.extra == "eng" else [])
 cats = [c for c in CAT if c in feats]
-tr, te = load(); Xtr, ytr, Xte, yte = tr[feats], tr.is_canceled.values, te[feats], te.is_canceled.values
-name = a.model + (f"_no-{a.drop}" if a.drop else "") + (f"_num-{a.numeric_cats}" if a.numeric_cats else "")
+tr, te = load()
+if a.extra == "eng": tr, te = add_features(tr, te)
+Xtr, ytr, Xte, yte = tr[feats], tr.is_canceled.values, te[feats], te.is_canceled.values
+name = a.model + (f"_no-{a.drop}" if a.drop else "") + (f"_num-{a.numeric_cats}" if a.numeric_cats else "") + ("_eng" if a.extra == "eng" else "") + ("_nocal" if a.drop_calendar else "")
 t0 = time.time()
 if a.model == "logreg":
     from sklearn.pipeline import make_pipeline; from sklearn.compose import make_column_transformer

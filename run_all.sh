@@ -10,6 +10,11 @@ for m in logreg lgbm v3.5 v4; do python src/run_model.py --model $m; done
 python src/run_model.py --model v4 --numeric-cats country,agent,company
 python src/run_model.py --model lgbm --drop country
 python src/run_model.py --model v4 --drop country
+python src/run_model.py --model v4 --drop country --drop-calendar
+python src/run_model.py --model v4 --drop country,arrival_week --extra eng
+python src/run_model.py --model v4 --drop country --extra eng --drop-calendar
+python src/run_model.py --model lgbm --drop country --drop-calendar
+python src/run_model.py --model lgbm --drop country,arrival_week --extra eng
 [ -f autofit/test_2017_labels.csv ] || python src/prepare_autofit.py
 python src/score_autofit.py
 python src/analyze.py

@@ -10,3 +10,4 @@ autofit/model/*/use*
 !autofit/pred_2017_autofit.csv
 !autofit/test_2017_labels.csv
 FORM.md
+work_dr/
