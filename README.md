@@ -1,14 +1,15 @@
-# WashBot: hotel cancellation forecasting with TabPFN-4 + Autofit
+# WashBot 🧺 How many of tonight's guests will cancel?
 
-**Advent of TabPFN-4, Door 03 "Impress the Grandmaster", Track B (in the wild).**
+**Advent of TabPFN-4, Door 03 "Impress the Grandmaster", Track B: Autofit in a real workflow.**
 
-Every hotel revenue manager asks the same question each night: *of the guests on the books, how many will cancel, and how many extra rooms can I safely sell?* That number is the "wash". WashBot answers it from a PMS export with one command. Autofit built the model; at run time it is a plain CLI and a nightly GitHub Action, **no Claude Code and no LLM call**.
+> **The interface:** `python src/washbot.py`, a plain command-line tool, plus a nightly GitHub Action (`.github/workflows/nightly-washbot.yml`).
+> Autofit built the model. At run time there is **no Claude Code and no LLM call**: only `autofit predict` on a saved session and TabPFN-4 API calls.
 
-**Interface:** `python src/washbot.py ...` (default `--model ensemble`) averages three TabPFN-4 views of the bookings: `autofit predict` on the saved Autofit session (`autofit/model/6812c8/`) plus two direct TabPFN-4 calls with our own feature engineering (below). `--model autofit` serves the Autofit pipeline alone. It runs locally or every night via `.github/workflows/nightly-washbot.yml`.
+## The result, up front
 
-## Headline (Jan-Aug 2017, 40,687 bookings never seen in training)
+Fit on 2015-16 bookings. Scored on **40,687 bookings arriving Jan-Aug 2017** that no model ever saw.
 
-| Model | ROC AUC | Log loss | Daily wash MAE | Wash bias | Rooms re-sold | Guests walked |
+| Model | ROC AUC | Log loss | Daily wash error (rooms) | Wash bias (rooms/day) | Rooms re-sold | Guests walked |
 |---|---|---|---|---|---|---|
 | Historical rate (hotel x month x segment) | n/a | n/a | 8.77 | -3.38 | 10,764 | 699 |
 | Logistic regression | 0.873 | 0.439 | 6.47 | -5.48 | 10,937 | 61 |
@@ -16,78 +17,153 @@ Every hotel revenue manager asks the same question each night: *of the guests on
 | LightGBM, no country | 0.850 | 0.468 | 5.53 | -4.02 | 11,656 | 56 |
 | TabPFN-3.5 default | 0.853 | 0.521 | 7.60 | -6.89 | 10,479 | 66 |
 | TabPFN-4 default | 0.857 | 0.516 | 7.72 | -7.19 | 10,380 | **37** |
-| TabPFN-4 default, no country | 0.851 | 0.458 | 5.44 | -3.87 | 11,613 | 65 |
+| TabPFN-4, no country | 0.851 | 0.458 | 5.44 | -3.87 | 11,613 | 65 |
 | TabPFN-4, no country, no calendar columns | 0.859 | 0.443 | 4.79 | -2.40 | 12,285 | 114 |
 | TabPFN-4, no country, trend + group features | 0.861 | 0.433 | 5.12 | +1.90 | 13,773 | 551 |
-| Autofit (TabPFN-4 pipeline, no country) | 0.862 | 0.434 | **4.45** | +0.26 | **13,205** | 280 |
-| **WashBot ensemble (Autofit + the two TabPFN-4 views above)** | **0.863** | **0.430** | 4.49 | **-0.08** | 13,118 | 260 |
+| Autofit pipeline (TabPFN-4, no country) | 0.862 | 0.434 | **4.45** | +0.26 | **13,205** | 280 |
+| **WashBot ensemble** (Autofit + the two TabPFN-4 views above) | **0.863** | **0.430** | 4.49 | **-0.08** | 13,118 | 260 |
 
-- **Best log loss and best calibrated:** the WashBot ensemble reaches log loss 0.430 and a wash bias of -0.08 rooms/day (mean predicted cancellation 38.6% vs actual 38.7%), and the best AUC of any model without `country`.
-- **Best wash forecast:** 4.45-4.49 rooms/day error (Autofit alone / ensemble), about 49% below the historical-rate baseline and 30% below LightGBM. The baselines under-forecast the 2017 drift by 3-7 rooms a day.
-- **Not the best ranker:** LightGBM keeps the higher AUC, but it leans on `country`, a leaky column that Autofit flagged on its own (below).
-- **Honest trade-off:** a calibrated forecast makes the 10%-walk-risk overbooking rule act as designed: it walks guests on 14% of nights (280 guests) and re-sells 1,592 more rooms than TabPFN-4 default. The under-forecasting models walk guests on only 1-5% of nights because they are too cautious, not because they are better.
+**In one line:** the ensemble has the best log loss (0.430), the best AUC of any model without `country` (0.863), and is almost perfectly calibrated: it predicts 38.6% of 2017 bookings will cancel, and 38.7% did.
 
-![daily wash](results/wash_forecast.png)
+All numbers come from [`results/summary.csv`](results/summary.csv).
 
-## Data and honest setup
-- [Hotel Booking Demand](https://doi.org/10.1016/j.dib.2018.11.126) (Antonio, Almeida & Nunes 2019, CC BY 4.0): 119,390 bookings, a city hotel and a resort hotel in Portugal.
-- **Temporal split**, as in production: fit on 78,703 bookings arriving 2015-16, predict all 40,687 arriving Jan-Aug 2017.
-- Booking-time features only. Dropped as leakage: `reservation_status(_date)`, `assigned_room_type`, `booking_changes`, `days_in_waiting_list`.
-- Overbooking rule: per hotel and arrival day, sell k extra rooms where k is the 10th percentile of predicted cancellations (about a 10% chance of walking a guest). Arrival-day view, stay length ignored.
+![Daily wash forecast vs actual, 2017](results/wash_forecast.png)
 
-## Our feature engineering: three TabPFN-4 views
-Two things moved plain TabPFN-4 most, each a single API call on the same 78,703 rows (`src/features.py`, `src/run_model.py --drop-calendar / --extra eng`):
+---
 
-| Change (TabPFN-4, no country) | Log loss 2017 | AUC 2017 | Wash bias |
-|---|---|---|---|
-| default columns | 0.458 | 0.851 | -3.87 |
-| drop calendar-position columns (arrival week, month, day of month) | 0.443 | 0.859 | -2.40 |
-| drop arrival week, add trend + group features (arrival/booking day index, booking month, total nights, group-block counts, adr vs market) | **0.433** | **0.861** | +1.90 |
+## 1. The hook: 7 a.m. at the front office
 
-- **Calendar columns hurt under drift.** With only one 2015 half-year and one 2016 year to learn from, "week 30" mixes seasonality with year-on-year change. Without them TabPFN-4 relies on what a booking *is* (deposit, parking, special requests, agent, lead time) and its log loss drops by 0.015 in one call.
-- **Trend features over-correct.** A day index lets the model extrapolate the rising cancellation rate, so it overshoots 2017 by +1.9 rooms a day; without it the model undershoots by -2.4.
-- **So we average them.** An equal-weight mean of the two calls and the Autofit pipeline (no tuned weights) cancels the two biases: -0.08 rooms/day, log loss 0.430. We checked the principle before looking at 2017: on the last training fold (fit 2015 H2 + 2016 H1, score 2016 H2) the average of the two feature views beat each view alone on log loss, AUC and wash error. Honest note: the ensemble's daily wash error (4.49) is 1% above Autofit alone (4.45); the gain is in log loss, AUC and bias.
-- Cost: two extra TabPFN-4 calls, about 40k API tokens and 11 s each.
+Every morning a hotel revenue manager opens the books and asks two questions:
 
-## The Autofit sessions (what we told it, what it did)
-Full reports, logs, every experiment's `train.py` and the steering text are in `autofit/session_report/`.
+1. **How many of tonight's bookings will cancel?** In the trade this is the *wash*.
+2. **How many rooms can I safely resell?** Too few and rooms sit empty. Too many and a guest with a reservation gets *walked* to another hotel.
 
-**Steering** (`autofit/autofit_steering.md`): revenue-management notes from 20 years in travel distribution: the job is a nightly wash forecast, so the metric is **log loss** (summed probabilities must be calibrated); validation uses **blocked time folds** (2015 H2 / 2016 H1 / 2016 H2) because 2017 drifts; non-refundable "cancellations" are group and tour-operator blocks; `country` is a suspected leak; price vs market signals rate shoppers; recency matters.
+Most hotels answer with a spreadsheet of historical cancellation rates. That works until behaviour shifts. Then it is wrong every single day, in the same direction.
 
-**Session 1 (`65c503`, all columns):** log loss 0.3609 → 0.3165 with date features and group-block counts. Then Autofit tested our leak hint, found PRT bookings cancel at 56% vs 20% elsewhere, flagged that the scores were "too good" and **paused itself**. We stopped it rather than ship a leaky model.
+WashBot answers both questions from a property-management export, with one command.
 
-**Session 2 (`6812c8`, `--drop country`, seeded with session 1's best script):** 15 experiments, CV log loss 0.3716 → 0.3599 (ensemble 0.3578).
+## 2. The cast
 
-| What Autofit tried | Effect |
+- **The data:** [Hotel Booking Demand](https://doi.org/10.1016/j.dib.2018.11.126) (Antonio, Almeida & Nunes 2019, CC BY 4.0). 119,390 bookings at two Portuguese hotels, a city hotel in Lisbon and a resort in the Algarve.
+- **The split, like production:** train on the 78,703 bookings arriving in 2015-16, predict all 40,687 arriving in Jan-Aug 2017.
+- **The villain: drift.** Cancellations rose in 2017. Every model trained on the past under-counts them.
+- **Fair play:** only columns known at booking time. Dropped as leakage: `reservation_status(_date)`, `assigned_room_type`, `booking_changes`, `days_in_waiting_list`.
+- **The decision rule:** per hotel and arrival day, overbook by the 10th percentile of predicted cancellations, so about a 10% chance of walking a guest. (Arrival-day view; stay length is ignored.)
+
+## 3. The plot
+
+### Act I: the baselines fall short
+
+Out of the box, the 2017 drift hurts everyone. The historical-rate spreadsheet misses by 8.77 rooms a day. Logistic regression, LightGBM and TabPFN-4 default all **under-forecast by 5 to 7 rooms a day**. TabPFN-4 default has a log loss of 0.516.
+
+### Act II: Autofit gets steered, and catches a leak by itself
+
+We gave Autofit what a revenue manager knows, written up in [`autofit/autofit_steering.md`](autofit/autofit_steering.md) from 20 years in travel distribution:
+
+- the job is a nightly wash forecast, so the metric is **log loss** (summed probabilities must be calibrated);
+- validate on **blocked time folds** (2015 H2 / 2016 H1 / 2016 H2), because the future drifts;
+- "non-refundable" cancellations are really group and tour-operator blocks;
+- `country` might be a leak; price vs market flags rate shoppers; recency matters.
+
+**Session 1** ([`65c503`](autofit/session_report/session1_65c503/), all columns) pushed cross-validated log loss from 0.3609 to 0.3165 with date features and group-block counts.
+
+Then the twist. Autofit tested our leak hint and found that Portuguese (PRT) bookings cancel at 56% vs 20% for everyone else. It flagged the scores as "too good" and **paused itself**. We stopped the session rather than ship a leaky model.
+
+**Session 2** ([`6812c8`](autofit/session_report/session2_6812c8/), `--drop country`, seeded with session 1's best script) ran 15 experiments: log loss 0.3716 → 0.3599 (its ensemble: 0.3578).
+
+| What Autofit tried | What happened |
 |---|---|
-| Arrival and booking dates as day numbers | largest gain (-0.0138) |
-| Group-block counts (same agent/company/day, identical bookings, booked together) | helps the most recent fold (0.4402 → 0.4131) |
-| adr vs median of same hotel, room type and week | small gain |
+| Arrival and booking dates as day numbers | biggest gain (-0.0138) |
+| Group-block counts (same agent/company/day, identical bookings, booked together) | helped the most recent fold (0.4402 → 0.4131) |
+| adr vs the median for the same hotel, room type and week | small gain |
 | `agent` and `company` as categories | small gain |
 | Drop year and week-number columns (2017 is an unseen year) | best single pipeline |
 | Recency weights, per-agent profiles, temperature 0.9, averaging probabilities | **did not help**, kept out |
 
-Our domain hints were half right: the group-block and leak hints paid off, recency weighting did not. Autofit's own note: the last fold still under-predicted, and it said 2017 would likely be under-counted. On the real 2017 data the ensemble came out almost unbiased (+0.26 rooms/day).
+Our hints were half right: the group-block and leak hints paid off, recency weighting did not. Autofit also warned that its last fold still under-predicted. On real 2017 data the Autofit pipeline landed at **+0.26 rooms/day** bias and a log loss of 0.434.
 
-LLM cost for both sessions: about **US$0.94** (Claude Opus via Claude Code, Autofit's running estimate). TabPFN API: about 1.3M tokens.
+Cost of both sessions: about **US$0.94** of LLM use (Autofit's running estimate) and about 1.3M TabPFN API tokens.
 
-## Run it
+### Act III: our own feature engineering
+
+Two changes moved plain TabPFN-4 the most. Each is a single API call on the same 78,703 rows ([`src/features.py`](src/features.py), `src/run_model.py --drop-calendar / --extra eng`).
+
+| TabPFN-4, no country | Log loss | AUC | Wash bias |
+|---|---|---|---|
+| default columns | 0.458 | 0.851 | -3.87 |
+| drop calendar columns (arrival week, month, day of month) | 0.443 | 0.859 | -2.40 |
+| drop arrival week, add trend + group features | **0.433** | **0.861** | +1.90 |
+
+- **Calendar columns hurt under drift.** With one half-year of 2015 and one year of 2016, "week 30" mixes seasonality with year-on-year change. Without it, TabPFN-4 looks at what a booking *is*: deposit, parking, special requests, agent, lead time.
+- **Trend features over-correct.** A day index lets the model extrapolate the rising cancellation rate, so it overshoots 2017 by +1.90 rooms a day.
+- **One undershoots, one overshoots.** So we average them.
+
+### Act IV: three views, one forecast
+
+WashBot's default model is an **equal-weight mean** of three TabPFN-4 views, with no tuned weights:
+
+1. the Autofit pipeline (`autofit predict`, session `6812c8`),
+2. TabPFN-4 without calendar columns,
+3. TabPFN-4 with trend + group features.
+
+The biases cancel: **-0.08 rooms/day**, log loss **0.430**, AUC **0.863**. Compared with the historical-rate spreadsheet, the daily wash error drops from 8.77 to 4.49 rooms (about 49% lower), and WashBot re-sells 2,354 more rooms over the eight months.
+
+We checked the averaging idea before looking at 2017: on the last training fold (fit 2015 H2 + 2016 H1, score 2016 H2), the mean of the two feature views beat each view alone on log loss, AUC and wash error.
+
+## 4. The honest twist
+
+A Grandmaster will ask these, so here they are.
+
+- **Calibrated means you actually walk guests.** At a 10% walk risk, the rule should walk someone on roughly 10% of nights. WashBot walks guests on **13% of nights** (260 guests); the Autofit pipeline alone on **14%** (280). The models that walk guests on only 1-5% of nights are not better: they under-forecast, so they leave rooms empty. TabPFN-4 default walks just 37 guests but re-sells 2,738 fewer rooms than WashBot.
+- **LightGBM is still the better ranker.** With `country` it reaches AUC 0.886 vs 0.863. It gets there by leaning on the leaky column, and it still under-forecasts by 5.47 rooms a day.
+- **Autofit alone has a slightly lower wash error.** 4.45 vs 4.49 rooms a day. The ensemble wins on log loss, AUC and bias, not on every metric.
+- **Small selection risk.** We tried a few TabPFN-4 variants and scored them on 2017 before settling on the two views. The weights are fixed and the averaging idea was validated on the 2016 H2 fold, but the choice of views was not made blind. (One variant we did not use, calendar-free plus trend features, scored 0.436.)
+
+## 5. The payoff: WashBot runs every night, without Claude Code
+
+**Track B interface: the `washbot` CLI and a nightly GitHub Action.**
+
 ```bash
-# the nightly report with the ensemble (Autofit + 2 TabPFN-4 calls; needs the Autofit CLI and a TabPFN token, no Claude)
-uv tool install git+https://github.com/PriorLabs/autofit
+# tonight's report: wash per hotel and day, overbooking advice, and a call list
 TABPFN_TOKEN=... PYTHONPATH=src python src/washbot.py \
   --history demo/history.csv --on-books demo/on_books.csv --out report.md
-
-# every baseline + scoring + plot (~3 min, <1M TabPFN API tokens)
-TABPFN_TOKEN=... ./run_all.sh
 ```
-`demo/report.md` is a sample report for June 2017 arrivals (made with `--model autofit`). `run_all.sh` also lists the exact `autofit start` commands to redo both sessions.
+
+- `--model ensemble` (default): the three TabPFN-4 views above.
+- `--model autofit`: the Autofit pipeline alone, served by `autofit predict` from [`autofit/model/6812c8/`](autofit/model/6812c8/).
+- `--model v4 | v3.5 | lgbm`: baselines (`lgbm` runs offline).
+- `--walk-risk 0.10`: how much risk of walking a guest you accept.
+
+The output report has three parts: expected cancellations per hotel and arrival day, how many rooms to overbook, and the 20 bookings most worth a reminder call or deposit request. See the sample [`demo/report.md`](demo/report.md) (June 2017 arrivals, made with `--model autofit`).
+
+The GitHub Action [`nightly-washbot.yml`](.github/workflows/nightly-washbot.yml) runs at 03:15 UTC, scores the bookings on the books with the Autofit pipeline (`--model autofit`) and uploads the report as an artifact. It needs one secret, `TABPFN_TOKEN`. Swap `demo/*.csv` for your own export with the same columns.
+
+## Reproduce everything
+
+```bash
+uv tool install git+https://github.com/PriorLabs/autofit   # only for --model autofit / ensemble
+TABPFN_TOKEN=... ./run_all.sh                               # every model, scoring and the plot (~3 min, <1M TabPFN tokens)
+```
+
+`run_all.sh` downloads the data, runs every model in the table, scores the saved Autofit predictions and draws the plot. Its comments list the exact `autofit start` commands to redo both sessions (those need Claude Code; about US$1 of LLM use).
+
+## Session reports
+
+| Session | What it did | Report | Recap | Leaderboard | Log |
+|---|---|---|---|---|---|
+| `65c503` | all columns, found the `country` leak, paused | [report.html](autofit/session_report/session1_65c503/report.html) ([rendered](https://htmlpreview.github.io/?https://github.com/nachodev10/tabpfn4-hotel-washbot/blob/main/autofit/session_report/session1_65c503/report.html)) | [recap.md](autofit/session_report/session1_65c503/recap.md) | [leaderboard.md](autofit/session_report/session1_65c503/leaderboard.md) | [log.md](autofit/session_report/session1_65c503/log.md) |
+| `6812c8` | no `country`, 15 experiments, the served model | [report.html](autofit/session_report/session2_6812c8/report.html) ([rendered](https://htmlpreview.github.io/?https://github.com/nachodev10/tabpfn4-hotel-washbot/blob/main/autofit/session_report/session2_6812c8/report.html)) | [recap.md](autofit/session_report/session2_6812c8/recap.md) | [leaderboard.md](autofit/session_report/session2_6812c8/leaderboard.md) | [log.md](autofit/session_report/session2_6812c8/log.md) |
+
+Each folder also has `what_we_told_autofit.md` and every experiment's script under `experiments/`.
 
 ## Files
-- `src/washbot.py`: the nightly report (wash, overbooking, call list). `src/features.py`: our engineered features. `src/prepare.py`, `src/run_model.py`, `src/analyze.py`: baselines and scoring. `src/prepare_autofit.py`, `src/score_autofit.py`: Autofit inputs and scoring.
-- `autofit/model/6812c8/`: the saved Autofit session that `autofit predict` serves (saved with autofit 0.1.0+4b527af).
-- `autofit/session_report/`: both sessions' HTML reports, recaps, logs, leaderboards and experiment scripts.
-- `results/`: runs, summary, plot.
+
+- `src/washbot.py`: the nightly report. `src/features.py`: our engineered features.
+- `src/prepare.py`, `src/run_model.py`, `src/analyze.py`: baselines and scoring. `src/prepare_autofit.py`, `src/score_autofit.py`: Autofit inputs and scoring.
+- `autofit/model/6812c8/`: the saved session `autofit predict` serves (autofit 0.1.0+4b527af).
+- `autofit/session_report/`: both sessions, in full.
+- `results/`: `summary.csv`, `runs.csv`, predictions, daily wash files and the plot.
 
 ## License
-Apache 2.0. Data: CC BY 4.0, Antonio, Almeida & Nunes (2019), *Data in Brief* 22.
+
+Code: Apache 2.0 (see [`LICENSE`](LICENSE)). Data: CC BY 4.0, Antonio, Almeida & Nunes (2019), *Data in Brief* 22.
