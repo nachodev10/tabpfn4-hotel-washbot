@@ -1,21 +1,52 @@
-# Nightly WashBot: score tonight's on-the-books bookings with the Autofit-built TabPFN-4 pipeline,
-# publish tomorrow's wash + overbooking report. No Claude Code and no LLM call at run time.
-# Swap demo/*.csv for your PMS export (same columns as the Hotel Booking Demand data).
+# Nightly WashBot: score tonight's on-the-books bookings with the WashBot ensemble
+# (Autofit pipeline + TabPFN-4 no-calendar + TabPFN-4 trend/group) and publish the wash + overbooking report.
+# No Claude Code and no LLM call at run time: only `autofit predict` on the saved session and TabPFN-4 API calls.
+# Needs one repository secret: TABPFN_TOKEN. Swap demo/*.csv for your PMS export (same columns as the
+# Hotel Booking Demand data). Run it now: Actions tab > nightly-washbot > Run workflow
+# (or: gh workflow run nightly-washbot.yml -f model=ensemble).
 name: nightly-washbot
 on:
-  schedule: [{cron: "15 3 * * *"}]   # 03:15 UTC
-  workflow_dispatch: {}
+  schedule: [{cron: "15 3 * * *"}]   # 03:15 UTC every night
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model to run"
+        type: choice
+        options: [ensemble, autofit, v4, lgbm]
+        default: ensemble
+      walk_risk:
+        description: "Accepted risk of walking a guest per hotel-night"
+        default: "0.10"
+permissions:
+  contents: read
 jobs:
   report:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MODEL: ${{ inputs.model || 'ensemble' }}
+      WALK_RISK: ${{ inputs.walk_risk || '0.10' }}
+      TABPFN_TOKEN: ${{ secrets.TABPFN_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check the TabPFN token secret
+        if: env.MODEL != 'lgbm'
+        run: |
+          if [ -z "$TABPFN_TOKEN" ]; then
+            echo "::error::Add a repository secret named TABPFN_TOKEN (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - uses: astral-sh/setup-uv@v6
       - run: pip install -r requirements.txt
-      - run: uv tool install git+https://github.com/PriorLabs/autofit   # model saved with autofit 0.1.0+4b527af
-      - run: PYTHONPATH=src python src/washbot.py --model autofit --history demo/history.csv --on-books demo/on_books.csv --out report.md
-        env: {TABPFN_TOKEN: "${{ secrets.TABPFN_TOKEN }}"}
+      - name: Install the Autofit CLI (serves the saved session; no Claude Code needed)
+        if: env.MODEL == 'ensemble' || env.MODEL == 'autofit'
+        run: uv tool install "git+https://github.com/PriorLabs/autofit@v0.1.1"
+      - name: Run WashBot
+        run: |
+          PYTHONPATH=src python src/washbot.py --model "$MODEL" --walk-risk "$WALK_RISK" \
+            --history demo/history.csv --on-books demo/on_books.csv --out report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        with: {name: washbot-report, path: "report.*"}
+        with: {name: washbot-report, path: "report*"}

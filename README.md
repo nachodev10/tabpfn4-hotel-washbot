@@ -2,7 +2,7 @@
 
 **Advent of TabPFN-4, Door 03 "Impress the Grandmaster", Track B: Autofit in a real workflow.**
 
-> **The interface:** `python src/washbot.py`, a plain command-line tool, plus a nightly GitHub Action (`.github/workflows/nightly-washbot.yml`).
+> **The interface:** `python src/washbot.py`, a plain command-line tool, plus a nightly GitHub Action (`.github/workflows/nightly-washbot.yml`). Both run the WashBot ensemble.
 > Autofit built the model. At run time there is **no Claude Code and no LLM call**: only `autofit predict` on a saved session and TabPFN-4 API calls.
 
 ## The result, up front
@@ -121,31 +121,65 @@ A Grandmaster will ask these, so here they are.
 
 ## 5. The payoff: WashBot runs every night, without Claude Code
 
-**Track B interface: the `washbot` CLI and a nightly GitHub Action.**
+**Track B interface: the `washbot` CLI and a nightly GitHub Action.** Both run the ensemble by default.
+
+### Try it in two commands
 
 ```bash
+uv tool install "git+https://github.com/PriorLabs/autofit@v0.1.1"   # serves the saved Autofit session
+pip install -r requirements.txt
+
 # tonight's report: wash per hotel and day, overbooking advice, and a call list
 TABPFN_TOKEN=... PYTHONPATH=src python src/washbot.py \
   --history demo/history.csv --on-books demo/on_books.csv --out report.md
 ```
 
-- `--model ensemble` (default): the three TabPFN-4 views above.
+That's it: about 40 seconds and roughly 180k TabPFN API tokens for 5,647 bookings on the books. No Claude login, no Anthropic key.
+
+- `--model ensemble` (default): the three TabPFN-4 views above, equal weights.
 - `--model autofit`: the Autofit pipeline alone, served by `autofit predict` from [`autofit/model/6812c8/`](autofit/model/6812c8/).
 - `--model v4 | v3.5 | lgbm`: baselines (`lgbm` runs offline).
 - `--walk-risk 0.10`: how much risk of walking a guest you accept.
+- `--cache-dir DIR` (optional): reuse each view's predictions when the inputs have not changed, so a rerun costs no tokens.
 
-The output report has three parts: expected cancellations per hotel and arrival day, how many rooms to overbook, and the 20 bookings most worth a reminder call or deposit request. See the sample [`demo/report.md`](demo/report.md) (June 2017 arrivals, made with `--model autofit`).
+**No silent fallback.** If any of the three views cannot run (no token, no Autofit CLI, an API error, a bad probability), WashBot stops with a clear error and a non-zero exit code. A revenue manager should never get a report built from fewer models than it says.
 
-The GitHub Action [`nightly-washbot.yml`](.github/workflows/nightly-washbot.yml) runs at 03:15 UTC, scores the bookings on the books with the Autofit pipeline (`--model autofit`) and uploads the report as an artifact. It needs one secret, `TABPFN_TOKEN`. Swap `demo/*.csv` for your own export with the same columns.
+### The sample report, checked against what happened
+
+[`demo/report.md`](demo/report.md) is a real run of the ensemble: history up to 31 May 2017, predicting every booking arriving in June 2017. It has four parts: what each of the three views expects, the wash per hotel and arrival day, how many rooms to overbook, and a call list of the group blocks with the most rooms at risk. [`demo/report_bookings.csv`](demo/report_bookings.csv) has every booking with each view's probability.
+
+The data tells us how June actually went, so we checked:
+
+| June 2017 arrivals (5,647 bookings) | Expected cancellations | Daily wash error (rooms) | AUC |
+|---|---|---|---|
+| Autofit pipeline | 2,447 | 4.96 | 0.844 |
+| TabPFN-4, no calendar columns | 2,362 | 5.33 | 0.856 |
+| TabPFN-4, trend + group features | 2,492 | **4.41** | **0.871** |
+| **WashBot ensemble** | **2,434** | 4.75 | 0.862 |
+| **What actually happened** | **2,439** | | |
+
+WashBot missed the month's total by **5 cancellations out of 2,439**. Honest note: in June the trend view alone ranked and forecast days a little better; over the full eight months of 2017 the ensemble is the safer bet (table at the top).
+
+### The nightly GitHub Action
+
+[`nightly-washbot.yml`](.github/workflows/nightly-washbot.yml) runs at 03:15 UTC with `--model ensemble`. It installs the pinned Autofit CLI, scores the bookings on the books, prints the report on the run's summary page and uploads it as an artifact.
+
+**How to trigger it:**
+
+1. Fork the repo and add one secret: **Settings > Secrets and variables > Actions > `TABPFN_TOKEN`**.
+2. **Actions > nightly-washbot > Run workflow** (pick a model and a walk risk), or from a terminal: `gh workflow run nightly-washbot.yml -f model=ensemble`.
+3. Open the run: the report is on the summary page, and `washbot-report` holds the `.md` and `.csv` files.
+
+Then let the schedule take over. Swap `demo/*.csv` for your own property-management export with the same columns. If the secret is missing, the job fails on its first step and says so.
 
 ## Reproduce everything
 
 ```bash
-uv tool install git+https://github.com/PriorLabs/autofit   # only for --model autofit / ensemble
-TABPFN_TOKEN=... ./run_all.sh                               # every model, scoring and the plot (~3 min, <1M TabPFN tokens)
+uv tool install "git+https://github.com/PriorLabs/autofit@v0.1.1"   # for --model autofit / ensemble
+TABPFN_TOKEN=... ./run_all.sh                                       # every model, scoring, the plot and demo/report.md
 ```
 
-`run_all.sh` downloads the data, runs every model in the table, scores the saved Autofit predictions and draws the plot. Its comments list the exact `autofit start` commands to redo both sessions (those need Claude Code; about US$1 of LLM use).
+`run_all.sh` downloads the data, runs every model in the table, scores the saved Autofit predictions, draws the plot and writes the sample report with the ensemble (a few minutes; the sample report adds about 180k TabPFN tokens). Its comments list the exact `autofit start` commands to redo both sessions (those need Claude Code; about US$1 of LLM use).
 
 ## Session reports
 
@@ -158,9 +192,9 @@ Each folder also has `what_we_told_autofit.md` and every experiment's script und
 
 ## Files
 
-- `src/washbot.py`: the nightly report. `src/features.py`: our engineered features.
+- `src/washbot.py`: the nightly report (CLI). `.github/workflows/nightly-washbot.yml`: the nightly Action. `demo/`: sample input and the ensemble's report. `src/features.py`: our engineered features.
 - `src/prepare.py`, `src/run_model.py`, `src/analyze.py`: baselines and scoring. `src/prepare_autofit.py`, `src/score_autofit.py`: Autofit inputs and scoring.
-- `autofit/model/6812c8/`: the saved session `autofit predict` serves (autofit 0.1.0+4b527af).
+- `autofit/model/6812c8/`: the saved session `autofit predict` serves (saved with autofit 0.1.0; served and tested with the v0.1.1 release).
 - `autofit/session_report/`: both sessions, in full.
 - `results/`: `summary.csv`, `runs.csv`, predictions, daily wash files and the plot.
 

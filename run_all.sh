@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One command to reproduce everything:  TABPFN_TOKEN=... ./run_all.sh   (~3 min, well under 1M API tokens)
+# One command to reproduce everything:  TABPFN_TOKEN=... ./run_all.sh   (a few minutes; the ensemble sample report adds ~180k API tokens)
 set -euo pipefail
 pip install -q -r requirements.txt
 mkdir -p data && [ -f data/hotels.csv ] || curl -sL -o data/hotels.csv \
@@ -18,7 +18,8 @@ python src/run_model.py --model lgbm --drop country,arrival_week --extra eng
 [ -f autofit/test_2017_labels.csv ] || python src/prepare_autofit.py
 python src/score_autofit.py
 python src/analyze.py
-python src/washbot.py --model v4 --history demo/history.csv --on-books demo/on_books.csv --out demo/report.md
+# The sample nightly report: the WashBot ensemble (needs the Autofit CLI: uv tool install git+https://github.com/PriorLabs/autofit@v0.1.1)
+python src/washbot.py --model ensemble --history demo/history.csv --on-books demo/on_books.csv --out demo/report.md
 
 # Optional: the Autofit sessions (needs Claude Code + ANTHROPIC_API_KEY or a Claude login; about US$1 of LLM use).
 # python src/prepare_autofit.py
